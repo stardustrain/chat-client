@@ -1,29 +1,27 @@
-import { fileURLToPath } from "node:url";
-import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
-import { defineConfig, lazyPlugins } from "vite-plus";
-
-const chatServerUrl = process.env.CHAT_SERVER_URL ?? "http://127.0.0.1:8080";
-const edsUrl = process.env.EDS_URL ?? "ws://127.0.0.1:8081";
+import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  defaultPackage: "./apps/web",
   fmt: {
-    ignorePatterns: [".opencode/**", "dist/**", "test-results/**", "playwright-report/**"],
+    // routeTree.gen.ts is generated on every dev/build and its output is
+    // not formatter-stable, so it stays out of fmt and lint.
+    ignorePatterns: [
+      ".opencode/**",
+      "apps/web/dist/**",
+      "apps/web/src/routeTree.gen.ts",
+      "test-results/**",
+      "playwright-report/**",
+    ],
   },
   lint: {
-    ignorePatterns: [".opencode/**", "dist/**", "test-results/**", "playwright-report/**"],
-    plugins: ["react", "typescript", "oxc"],
-    rules: {
-      "react/rules-of-hooks": "error",
-      "react/only-export-components": [
-        "warn",
-        {
-          allowConstantExport: true,
-        },
-      ],
-      "vite-plus/prefer-vite-plus-imports": "error",
-    },
+    ignorePatterns: [
+      ".opencode/**",
+      "apps/web/dist/**",
+      "apps/web/src/routeTree.gen.ts",
+      "test-results/**",
+      "playwright-report/**",
+    ],
+    plugins: ["typescript", "oxc"],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -34,36 +32,25 @@ export default defineConfig({
         specifier: "vite-plus/oxlint-plugin",
       },
     ],
-  },
-  plugins: lazyPlugins(() => [
-    tanstackRouter({ target: "react", autoCodeSplitting: true }),
-    tailwindcss(),
-    react(),
-  ]),
-  resolve: {
-    alias: {
-      "@": fileURLToPath(new URL("./src", import.meta.url)),
-    },
-  },
-  server: {
-    proxy: {
-      // The chat server only accepts POST /signup; GET /signup is the SPA
-      // route, so document navigations must bypass the proxy.
-      "/signup": {
-        target: chatServerUrl,
-        changeOrigin: true,
-        bypass(req) {
-          if (req.method !== "POST") {
-            return req.url;
-          }
+    overrides: [
+      {
+        files: ["apps/web/**"],
+        plugins: ["react"],
+        rules: {
+          "react/rules-of-hooks": "error",
+          "react/only-export-components": [
+            "warn",
+            {
+              allowConstantExport: true,
+            },
+          ],
+          "vite-plus/prefer-vite-plus-imports": "error",
         },
       },
-      "/me": { target: chatServerUrl, changeOrigin: true },
-      "/ws": { target: edsUrl, ws: true, changeOrigin: true },
-    },
+    ],
   },
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["apps/web/src/**/*.test.{ts,tsx}"],
     environment: "node",
   },
 });

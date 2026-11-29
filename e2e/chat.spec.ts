@@ -109,10 +109,7 @@ test.describe("signup and session", () => {
     expect(signupRequests).toBe(0);
   });
 
-  test("server-rejected signup shows a 400 failure, distinct from 409", async ({
-    browser,
-    page,
-  }) => {
+  test("server-rejected signup shows a 400 failure, distinct from 409", async ({ browser }) => {
     // 255-character local part: passes the client pattern, fails the server.
     const email = `${"a".repeat(255)}@example.com`;
     const context = await browser.newContext();
@@ -126,7 +123,6 @@ test.describe("signup and session", () => {
       fresh.getByText("This email is already registered.", { exact: false }),
     ).not.toBeVisible();
     await context.close();
-    void page;
   });
 });
 

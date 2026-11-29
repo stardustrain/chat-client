@@ -143,3 +143,15 @@ substitutes; nothing was hand-written into `.opencode/skills/`.
 - Applied: used `npx playwright cli` (playwright-cli) to drive a real browser
   for the signup, refresh, session-error, independent-tab, tab-close,
   EDS-outage/recovery and rapid-retry scenarios.
+
+## Update: monorepo restructure (apps/web)
+
+The app was moved into an npm workspace at `apps/web` (root keeps the Vite+
+toolchain config, skills, and e2e infra). All eight skills above remain
+installed at the repo root under `.opencode/skills/`, byte-identical to the
+upstream files listed above; the verification table is unchanged. The
+"Applied" file paths in sections 4-8 now live under `apps/web/` (e.g.
+`apps/web/vite.config.ts`, `apps/web/src/main.tsx`). The browser checks were
+re-run after the restructure against the real chat server + EDS + disposable
+Postgres/Redis (10/10 passing) and remain reproducible from a clean checkout
+via `CHAT_SERVER_DIR` and `EDS_DIR` (see README).
