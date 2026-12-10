@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { MessageSquareIcon } from "lucide-react";
 
@@ -23,16 +23,19 @@ import { Marker, MarkerContent } from "@/components/ui/marker";
 export function ChatView() {
   const { data: me } = useSuspenseQuery(meQueryOptions);
   const { connection, events, retryConnection } = useChatConnection();
+  const retryInFlight = useRef(false);
   const [retrying, setRetrying] = useState(false);
 
   const onRetry = async (): Promise<RetryResult> => {
-    if (retrying) {
+    if (retryInFlight.current) {
       return { ok: true, error: null };
     }
+    retryInFlight.current = true;
     setRetrying(true);
     try {
       return await retryConnection();
     } finally {
+      retryInFlight.current = false;
       setRetrying(false);
     }
   };

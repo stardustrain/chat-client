@@ -4,7 +4,7 @@
 
 ## 로컬에서 세 서비스를 함께 실행하기
 
-준비물은 Docker(OrbStack 또는 Docker Desktop), Go 1.27.4, Node.js 26과 npm이다. 아래는 이 컴퓨터처럼 저장소를 `~/workspace` 아래에 둔 예다. `server/`, `examples/ws-sessions/`, `apps/web/`가 각각 보이는 체크아웃을 사용한다. 폴더가 보이지 않으면 해당 저장소에서 `git worktree list`로 기능 브랜치 경로를 찾을 수 있다.
+준비물은 Docker(OrbStack 또는 Docker Desktop), Go 1.27.4, Node.js 26과 npm이다. 아래는 이 컴퓨터처럼 저장소를 `~/workspace` 아래에 둔 예다. `server/`, `examples/ws-sessions/`, `apps/web/`가 각각 보이는 체크아웃을 사용한다.
 
 | 서비스        | 로컬 주소                | 하는 일                                                                  |
 | ------------- | ------------------------ | ------------------------------------------------------------------------ |
@@ -24,10 +24,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/me
 
 ### 2. Redis와 EDS 시작
 
-아래 `cd`는 EDS 기능 브랜치의 Orca 워크트리 예다. 이미 병합한 체크아웃을 쓴다면 `~/workspace/event-delivery-system/examples/ws-sessions`로 이동한다.
+EDS 저장소의 WebSocket 서버 디렉터리에서 실행한다.
 
 ```sh
-cd ~/orca/workspaces/event-delivery-system/lou-8-websocket-sessions/examples/ws-sessions
+cd ~/workspace/event-delivery-system/examples/ws-sessions
 docker run --rm -d --name chat-local-redis -p 127.0.0.1:6379:6379 redis:8.8.4-alpine
 ADDR=127.0.0.1:8081 CHAT_BASE_URL=http://127.0.0.1:8080 \
   REDIS_ADDR=127.0.0.1:6379 COOKIE_NAME=session EDS_INSTANCE_ID=eds-local \
@@ -65,14 +65,18 @@ npm test
 npm run build
 ```
 
-실제 브라우저 테스트는 자체 PostgreSQL·Redis 컨테이너와 두 Go 서버, Vite를 시작한다. 앞에서 수동 실행한 앱을 종료해 **8080, 8081, 5173**을 비운 뒤 실행한다. `CHAT_SERVER_DIR`는 저장소 루트, `EDS_DIR`는 `go.mod`가 있는 WebSocket 모듈이다. 경로는 사용하는 체크아웃에 맞춘다.
+실제 브라우저 테스트는 자체 PostgreSQL·Redis 컨테이너와 두 Go 서버, Vite를 시작한다. 실행마다 임시 포트와 디렉터리를 할당하므로 로컬 앱을 켜 둬도 된다. 테스트가 끝나면 자신이 시작한 서비스와 임시 파일을 정리한다. `CHAT_SERVER_DIR`는 저장소 루트, `EDS_DIR`는 `go.mod`가 있는 WebSocket 모듈이다. 경로는 사용하는 체크아웃에 맞춘다.
 
 ```sh
 npx --no-install playwright install chromium
 CHAT_SERVER_DIR="$HOME/workspace/chat-server" \
-  EDS_DIR="$HOME/orca/workspaces/event-delivery-system/lou-8-websocket-sessions/examples/ws-sessions" \
+  EDS_DIR="$HOME/workspace/event-delivery-system/examples/ws-sessions" \
   npm run e2e
 ```
+
+브라우저 테스트에서는 재시도 버튼을 빠르게 여러 번 눌러도 소켓이 하나만 열리는지, 세션 쿠키가 사라진 뒤 재시도하면 가입 화면으로 돌아가는지도 확인한다.
+
+Fast Refresh는 깨끗한 체크아웃에서 위의 `CHAT_SERVER_DIR`와 `EDS_DIR`를 환경 변수로 설정하고 `node e2e/fast-refresh-probe.ts button` 또는 `node e2e/fast-refresh-probe.ts message-scroller`로 확인한다. 선택한 컴포넌트를 임시로 수정해 브라우저 반영과 상태 유지를 확인한 뒤 파일을 복원한다.
 
 ## 코드 둘러보기
 

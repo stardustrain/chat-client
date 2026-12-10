@@ -3,15 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { testPorts } from "./ports.ts";
+
 import {
   readState,
-  removeState,
   spawnServer,
   stopServer,
   waitForHttp,
   writeState,
   type E2EState,
-} from "./infra";
+} from "./infra.ts";
 
 /**
  * The browser checks run against the real integration targets, built from
@@ -20,10 +21,7 @@ import {
  *   CHAT_SERVER_DIR  chat-server repo root (must contain server/go.mod)
  *   EDS_DIR          EDS checkout's examples/ws-sessions directory (go module)
  *
- * Everything else is disposable: fresh Postgres and Redis containers on
- * ephemeral host ports and server binaries built into a temp dir. The
- * servers listen on the same fixed loopback ports (8080/8081) as the app's
- * dev proxy defaults. Shared services are never flushed or mutated.
+ * Each run owns its temporary directory, binaries, ports and containers.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const chatServerDir = process.env.CHAT_SERVER_DIR;
@@ -37,27 +35,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const chatModuleDir = path.join(chatServerDir, "server");
   assertGoModule(chatModuleDir, "chat-server checkout");
   assertGoModule(edsDir, "EDS examples/ws-sessions checkout");
-  removeState();
-
-  const binDir = path.join(os.tmpdir(), "chat-client-e2e", "bin");
-  fs.mkdirSync(binDir, { recursive: true });
-  // Self-heal leftovers from an interrupted previous run.
-  killLeftoverServers(binDir);
-  removeLeftoverContainers();
-
+  const ports = await testPorts();
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-client-e2e-"));
+  process.env.CHAT_E2E_DIR = binDir;
   const containers: string[] = [];
   let state: E2EState | undefined;
   try {
-    const pg = await startPostgres();
-    containers.push(pg.name);
-    const redis = await startRedis();
-    containers.push(redis.name);
-
-    // The servers use the same well-known loopback ports as the app's dev
-    // proxy defaults (vite.config.ts), so no port wiring is needed for the
-    // dev server. DB and Redis stay on ephemeral container ports.
-    const chatServerPort = 8080;
-    const edsPort = 8081;
+    const pg = await startPostgres(containers);
+    const redis = await startRedis(containers);
+    const { chat: chatServerPort, eds: edsPort } = ports;
 
     const chatBinary = path.join(binDir, "chat-server");
     buildGo(chatModuleDir, chatBinary);
@@ -99,16 +85,16 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await waitForHttp(`http://127.0.0.1:${edsPort}/ws`);
     writeState(state);
   } catch (error) {
-    teardown(state, containers);
+    teardown(state, containers, binDir);
     throw error;
   }
 
   return async () => {
-    teardown(state, containers);
+    teardown(state, containers, binDir);
   };
 }
 
-function teardown(state: E2EState | undefined, containers: string[]): void {
+function teardown(state: E2EState | undefined, containers: string[], binDir: string): void {
   // The spec may have restarted the servers during the run, so the live PIDs
   // are the ones in the state file, not the original spawn PIDs.
   let current = state;
@@ -121,45 +107,12 @@ function teardown(state: E2EState | undefined, containers: string[]): void {
     stopServer(current.chatServer);
     stopServer(current.eds);
   }
-  removeState();
+  fs.rmSync(binDir, { recursive: true, force: true });
   for (const name of containers) {
     try {
-      execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+      execFileSync("docker", ["rm", "-fv", name], { stdio: "ignore" });
     } catch {
       // Container already gone.
-    }
-  }
-}
-
-function killLeftoverServers(binDir: string): void {
-  for (const binary of ["chat-server", "eds-ws-sessions"]) {
-    try {
-      execFileSync("pkill", ["-f", path.join(binDir, binary)], {
-        stdio: "ignore",
-      });
-    } catch {
-      // pkill exits non-zero when nothing matches.
-    }
-  }
-}
-
-function removeLeftoverContainers(): void {
-  let names: string[] = [];
-  try {
-    names = execFileSync("docker", ["ps", "-aq", "--filter", "name=chat-client-e2e-"], {
-      encoding: "utf8",
-    })
-      .trim()
-      .split("\n")
-      .filter(Boolean);
-  } catch {
-    return;
-  }
-  for (const id of names) {
-    try {
-      execFileSync("docker", ["rm", "-f", id], { stdio: "ignore" });
-    } catch {
-      // Already gone.
     }
   }
 }
@@ -208,7 +161,7 @@ async function waitUntil(what: string, probe: () => boolean): Promise<void> {
   throw new Error(`Timed out waiting for ${what}`);
 }
 
-async function startPostgres(): Promise<NamedPort> {
+async function startPostgres(containers: string[]): Promise<NamedPort> {
   const name = uniqueContainerName("pg");
   runDocker([
     "run",
@@ -225,6 +178,7 @@ async function startPostgres(): Promise<NamedPort> {
     "127.0.0.1:0:5432",
     "postgres:16.6-alpine",
   ]);
+  containers.push(name);
   const port = publishedPort(name, 5432);
   await waitUntil(`postgres ${name}`, () => {
     try {
@@ -239,9 +193,10 @@ async function startPostgres(): Promise<NamedPort> {
   return { name, port };
 }
 
-async function startRedis(): Promise<NamedPort> {
+async function startRedis(containers: string[]): Promise<NamedPort> {
   const name = uniqueContainerName("redis");
   runDocker(["run", "-d", "--name", name, "-p", "127.0.0.1:0:6379", "redis:7-alpine"]);
+  containers.push(name);
   const port = publishedPort(name, 6379);
   await waitUntil(`redis ${name}`, () => {
     const out = execFileSync("docker", ["exec", name, "redis-cli", "ping"], {

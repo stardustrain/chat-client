@@ -105,15 +105,25 @@ describe("ChatSocket", () => {
     const first = FakeWebSocket.instances[0];
     first.open();
 
+    const queuedOpen = first.onopen!;
+    const queuedMessage = first.onmessage!;
+    const queuedClose = first.onclose!;
+    const queuedError = first.onerror!;
+    const onEvent = vi.fn();
+    socket.onEvent(onEvent);
     socket.retry();
+    queuedOpen();
+    expect(socket.connectionState.status).toBe("connecting");
     const second = FakeWebSocket.instances[1];
     second.open();
+    queuedMessage({ data: JSON.stringify({ type: "message", text: "old" }) });
+    queuedError();
+    queuedClose({ code: 1006, wasClean: false });
     expect(socket.connectionState.status).toBe("connected");
-
-    // A late failure of the first socket must not change state.
-    first.onerror?.();
-    first.onclose?.({ code: 1006, wasClean: false });
-    expect(socket.connectionState.status).toBe("connected");
+    second.receive(JSON.stringify({ type: "message", text: "current" }));
+    expect(onEvent.mock.calls).toEqual([[{ type: "message", text: "current" }]]);
+    second.cleanClose();
+    expect(socket.connectionState.status).toBe("disconnected");
   });
 
   it("dispose closes the socket and detaches all handlers", () => {
@@ -127,10 +137,6 @@ describe("ChatSocket", () => {
     expect(wire.onmessage).toBeNull();
     expect(wire.onerror).toBeNull();
     expect(wire.onclose).toBeNull();
-    expect(socket.connectionState.status).toBe("disconnected");
-
-    // Late events after dispose are ignored.
-    wire.onopen?.();
     expect(socket.connectionState.status).toBe("disconnected");
   });
 
