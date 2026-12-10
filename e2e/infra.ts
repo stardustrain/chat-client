@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { createClient } from "redis";
 
-const stateFile = path.join(os.tmpdir(), "chat-client-e2e-state.json");
+function stateFile(): string {
+  const dir = process.env.CHAT_E2E_DIR;
+  if (!dir) throw new Error("E2E run directory is missing");
+  return path.join(dir, "state.json");
+}
 
 export interface ServerInfo {
   pid: number;
@@ -23,19 +26,11 @@ export interface E2EState {
 }
 
 export function readState(): E2EState {
-  return JSON.parse(fs.readFileSync(stateFile, "utf8")) as E2EState;
+  return JSON.parse(fs.readFileSync(stateFile(), "utf8")) as E2EState;
 }
 
 export function writeState(state: E2EState): void {
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
-}
-
-export function removeState(): void {
-  try {
-    fs.unlinkSync(stateFile);
-  } catch {
-    // No state file.
-  }
+  fs.writeFileSync(stateFile(), JSON.stringify(state, null, 2));
 }
 
 export function stateRedisUrl(): string {

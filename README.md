@@ -113,8 +113,9 @@ npm run e2e
 - **Isolated, disposable Postgres and Redis** as fresh Docker containers
   (`postgres:16.6-alpine`, `redis:7-alpine`) on ephemeral host ports — a brand-new database
   is created, so nothing shared is ever flushed or mutated.
-- Servers listen on the same fixed loopback ports (8080/8081) as the dev proxy defaults, so
-  the dev server needs no dynamic wiring.
+- Each run selects its own loopback ports for the browser, chat server and EDS. Binaries
+  and process state live in a run-specific temporary directory. Teardown removes that
+  run’s servers, containers and temporary files.
 
 The suite (`e2e/chat.spec.ts`) covers:
 
@@ -129,7 +130,13 @@ The suite (`e2e/chat.spec.ts`) covers:
 - two tabs hold independent sockets in Redis; closing one tab removes only its connection id;
 - EDS outage: the socket fails, and after the server recovers it stays failed until the user
   clicks "Reconnect" (no automatic reconnect);
-- rapid "Reconnect" clicks deduplicate to exactly one socket.
+- reconnecting after the session cookie is gone returns to signup;
+- rapid "Reconnect" clicks open exactly one WebSocket.
+
+For a Fast Refresh check, use a clean worktree and the same `CHAT_SERVER_DIR` and
+`EDS_DIR` values. Run `node e2e/fast-refresh-probe.ts button` or select
+`message-scroller`. The probe temporarily edits the selected component, checks
+that the browser applied the edit and retained state, then restores the file.
 
 ## Skills
 

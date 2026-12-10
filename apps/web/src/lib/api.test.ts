@@ -35,14 +35,6 @@ describe("fetchMe", () => {
     await expect(fetchMe()).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
-  it("throws UnauthorizedError on 401 for an invalid session", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(jsonResponse(401, { error: "invalid session" })),
-    );
-    await expect(fetchMe()).rejects.toBeInstanceOf(UnauthorizedError);
-  });
-
   it("throws SessionError on 500", async () => {
     vi.stubGlobal(
       "fetch",
@@ -96,14 +88,6 @@ describe("signupUser", () => {
     await expect(signupUser(input)).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it("throws ValidationError on 400 missing field", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(jsonResponse(400, { error: "missing field" })),
-    );
-    await expect(signupUser(input)).rejects.toBeInstanceOf(ValidationError);
-  });
-
   it("throws SessionError on 500", async () => {
     vi.stubGlobal(
       "fetch",
@@ -151,7 +135,9 @@ describe("validateSignup", () => {
 
   it("counts multi-byte password bytes, not characters", () => {
     const emoji = "😀".repeat(19);
-    expect(new TextEncoder().encode(emoji).length).toBe(76);
+    expect(
+      validateSignup({ email: "a@b.com", password: "😀".repeat(18), nickname: "n" }).password,
+    ).toBeUndefined();
     expect(validateSignup({ email: "a@b.com", password: emoji, nickname: "n" }).password).toBe(
       "Password must be 72 characters or fewer.",
     );

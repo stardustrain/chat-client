@@ -1,8 +1,10 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { chromium } from "@playwright/test";
+import { chromium, expect, type Browser } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite-plus";
+import globalSetup from "./global-setup.ts";
+import { testPorts } from "./ports.ts";
 
 // Drives the real Fast Refresh check against the full e2e stack:
 // provisions the disposable backends (e2e/global-setup), starts the dev
@@ -92,50 +94,23 @@ if (!fs.readFileSync(spec.file, "utf8").includes(spec.from)) {
   process.exit(2);
 }
 
-const { default: globalSetup } = await import("./global-setup");
+const ports = await testPorts();
 const teardown = await globalSetup();
-
-const devServer = spawn(
-  "npx",
-  [
-    "--no-install",
-    "vp",
-    "-C",
-    "apps/web",
-    "dev",
-    "--host",
-    "127.0.0.1",
-    "--port",
-    "5199",
-    "--strictPort",
-  ],
-  { cwd: repoRoot, stdio: "ignore" },
-);
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function waitFor(url: string, ms = 60_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      await res.body?.cancel();
-      return;
-    } catch {
-      await sleep(300);
-    }
-  }
-  throw new Error(`timed out waiting for ${url}`);
-}
-
-await waitFor("http://127.0.0.1:5199/");
-
-const results: string[] = [];
-const browser = await chromium.launch();
+let devServer: ViteDevServer | undefined;
+let browser: Browser | undefined;
 try {
+  process.env.CHAT_SERVER_URL = `http://127.0.0.1:${ports.chat}`;
+  process.env.EDS_URL = `ws://127.0.0.1:${ports.eds}`;
+  process.chdir(path.join(repoRoot, "apps/web"));
+  devServer = await createServer({
+    server: { host: "127.0.0.1", port: ports.web, strictPort: true },
+  });
+  await devServer.listen();
+  browser = await chromium.launch();
   const context = await browser.newContext();
   const page = await context.newPage();
   const startPath = spec.needsSignup ? "/" : "/signup";
-  await page.goto(`http://127.0.0.1:5199${startPath}`);
+  await page.goto(`http://127.0.0.1:${ports.web}${startPath}`);
 
   if (spec.needsSignup) {
     const email = `rr-${Date.now().toString(36)}@example.com`;
@@ -162,34 +137,24 @@ try {
   const edited = original.replace(spec.from, spec.to);
   fs.writeFileSync(spec.file, edited);
   try {
-    await sleep(3_000);
-    const applied = await spec.assertApplied(page);
+    await expect.poll(() => spec.assertApplied(page), { timeout: 15_000 }).toBe(true);
     const marker = await page.evaluate(
       () => (window as unknown as Record<string, string | undefined>).__rr_marker,
     );
-    const stateAfter = await spec.stateValue(page);
-
-    results.push(`target=${target} (${path.relative(repoRoot, spec.file)})`);
-    results.push(`HMR update applied: ${applied ? "YES" : "NO"}`);
-    results.push(`window marker: ${marker === "alive" ? "RETAINED" : "WIPED (full reload)"}`);
-    results.push(`state after HMR: ${JSON.stringify(stateAfter)}`);
-    const retained =
-      marker === "alive" &&
-      (spec.needsSignup ? stateAfter === "Connected" : stateAfter === "refresh-probe@example.com");
-    results.push(
-      applied && retained
-        ? "RESULT: HMR applied, Fast Refresh state RETAINED"
-        : `RESULT: FAIL (applied=${applied}, retained=${retained})`,
+    expect(marker).toBe("alive");
+    expect(await spec.stateValue(page)).toBe(
+      spec.needsSignup ? "Connected" : "refresh-probe@example.com",
     );
+    console.log(`Fast Refresh preserved state for ${target}`);
   } finally {
     fs.writeFileSync(spec.file, original);
   }
   await context.close();
 } finally {
-  await browser.close();
-  devServer.kill("SIGTERM");
-  await teardown();
-  await sleep(500);
+  try {
+    await Promise.all([browser?.close(), devServer?.close()]);
+  } finally {
+    process.chdir(repoRoot);
+    await teardown();
+  }
 }
-
-console.log(results.join("\n"));

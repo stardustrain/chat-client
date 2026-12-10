@@ -28,6 +28,15 @@ async function userIdOf(page: Page): Promise<string> {
   return (await page.getByTestId("user-id").getAttribute("title")) ?? "";
 }
 
+async function interruptEds(page: Page): Promise<void> {
+  stopEds();
+  try {
+    await expect(page.getByTestId("connection-status")).toHaveText("Connection failed");
+  } finally {
+    await startEds();
+  }
+}
+
 test.describe("signup and session", () => {
   test("unauthenticated entry redirects to the signup form", async ({ page }) => {
     await page.goto("/");
@@ -133,16 +142,18 @@ test.describe("session errors", () => {
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
 
     stopChatServer();
-    await page.reload();
+    try {
+      await page.reload();
 
-    await expect(page.getByTestId("session-error")).toBeVisible();
-    await expect(page.getByTestId("session-error")).toContainText("Session check failed");
+      await expect(page.getByTestId("session-error")).toBeVisible();
+      await expect(page.getByTestId("session-error")).toContainText("Session check failed");
 
-    // Retry while the server is still down stays on the error screen.
-    await page.getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByTestId("session-error")).toBeVisible();
-
-    await startChatServer();
+      // Retry while the server is still down stays on the error screen.
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByTestId("session-error")).toBeVisible();
+    } finally {
+      await startChatServer();
+    }
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
@@ -156,7 +167,10 @@ test.describe("tabs and EDS lifecycle", () => {
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
     const userId = await userIdOf(page);
 
-    const tabTwo = await page.context().newPage();
+    await expect.poll(() => listConnectionIds(userId)).toHaveLength(1);
+    const [firstId] = await listConnectionIds(userId);
+    const context = page.context();
+    const tabTwo = await context.newPage();
     await tabTwo.goto("/");
     await expect(tabTwo.getByTestId("connection-status")).toHaveText("Connected");
 
@@ -166,15 +180,19 @@ test.describe("tabs and EDS lifecycle", () => {
       })
       .toBe(2);
 
+    const both = await listConnectionIds(userId);
+    expect(both).toContain(firstId);
+    const survivor = both.find((id) => id !== firstId);
+    expect(survivor).toBeTruthy();
     await page.close();
-    await expect
-      .poll(async () => (await listConnectionIds(userId)).length, {
-        timeout: 15_000,
-      })
-      .toBe(1);
+    await expect.poll(() => listConnectionIds(userId)).toEqual([survivor]);
 
     await expect(tabTwo.getByTestId("connection-status")).toHaveText("Connected");
     await tabTwo.close();
+    await expect.poll(() => listConnectionIds(userId)).toEqual([]);
+    const me = await context.request.get("/me");
+    expect(me.status()).toBe(200);
+    expect(await me.json()).toMatchObject({ user_id: userId });
   });
 
   test("EDS outage: no automatic reconnect until the user clicks", async ({ page }) => {
@@ -182,16 +200,30 @@ test.describe("tabs and EDS lifecycle", () => {
     await signup(page, email);
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
 
-    stopEds();
-    await expect(page.getByTestId("connection-status")).toHaveText("Connection failed");
-
-    await startEds();
-    await page.waitForTimeout(4_000);
+    await page.clock.install();
+    await interruptEds(page);
+    await page.clock.runFor(4_000);
     // The server is back up, but nothing may reconnect on its own.
     await expect(page.getByTestId("connection-status")).toHaveText("Connection failed");
 
     await page.getByRole("button", { name: "Reconnect" }).click();
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
+  });
+
+  test("reconnect without the session cookie returns to signup", async ({ page, context }) => {
+    await signup(page, uniqueEmail());
+    await expect(page.getByTestId("connection-status")).toHaveText("Connected");
+    await interruptEds(page);
+    await context.clearCookies();
+
+    const attempts: string[] = [];
+    page.on("websocket", (ws) => {
+      if (new URL(ws.url()).pathname === "/ws") attempts.push(ws.url());
+    });
+    await page.getByRole("button", { name: "Reconnect" }).click();
+    await expect(page).toHaveURL(/\/signup/);
+    await expect(page.getByRole("button", { name: "Sign up" })).toBeVisible();
+    expect(attempts).toHaveLength(0);
   });
 
   test("rapid reconnect clicks result in exactly one socket", async ({ page }) => {
@@ -200,16 +232,32 @@ test.describe("tabs and EDS lifecycle", () => {
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
     const userId = await userIdOf(page);
 
-    stopEds();
-    await expect(page.getByTestId("connection-status")).toHaveText("Connection failed");
-    await startEds();
+    await interruptEds(page);
 
+    const sockets: string[] = [];
+    page.on("websocket", (ws) => {
+      if (new URL(ws.url()).pathname === "/ws") sockets.push(ws.url());
+    });
     const reconnect = page.getByRole("button", { name: "Reconnect" });
-    for (let i = 0; i < 5; i++) {
-      await reconnect.click({ force: true, timeout: 2_000 }).catch(() => undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/me", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    try {
+      await reconnect.evaluate((el: HTMLButtonElement) => {
+        for (let i = 0; i < 5; i++) el.click();
+      });
+      await expect(page.getByRole("button", { name: "Checking session…" })).toBeDisabled();
+      expect(sockets).toHaveLength(0);
+    } finally {
+      release();
     }
-
     await expect(page.getByTestId("connection-status")).toHaveText("Connected");
+    expect(sockets).toHaveLength(1);
     await expect
       .poll(async () => (await listConnectionIds(userId)).length, {
         timeout: 15_000,
