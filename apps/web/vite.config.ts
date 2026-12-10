@@ -32,7 +32,7 @@ export default defineConfig({
         },
       },
       "/me": { target: chatServerUrl, changeOrigin: true },
-      "/ws": { target: edsUrl, ws: true, changeOrigin: true },
+      "/ws": { target: edsUrl, ws: true, changeOrigin: false },
     },
   },
   test: {

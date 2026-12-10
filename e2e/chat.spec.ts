@@ -169,7 +169,8 @@ test.describe("tabs and EDS lifecycle", () => {
 
     await expect.poll(() => listConnectionIds(userId)).toHaveLength(1);
     const [firstId] = await listConnectionIds(userId);
-    const tabTwo = await page.context().newPage();
+    const context = page.context();
+    const tabTwo = await context.newPage();
     await tabTwo.goto("/");
     await expect(tabTwo.getByTestId("connection-status")).toHaveText("Connected");
 
@@ -189,6 +190,9 @@ test.describe("tabs and EDS lifecycle", () => {
     await expect(tabTwo.getByTestId("connection-status")).toHaveText("Connected");
     await tabTwo.close();
     await expect.poll(() => listConnectionIds(userId)).toEqual([]);
+    const me = await context.request.get("/me");
+    expect(me.status()).toBe(200);
+    expect(await me.json()).toMatchObject({ user_id: userId });
   });
 
   test("EDS outage: no automatic reconnect until the user clicks", async ({ page }) => {

@@ -15,7 +15,7 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   globalSetup: "./e2e/global-setup.ts",
-  use: { baseURL, trace: "retain-on-failure" },
+  use: { baseURL: `http://localhost:${ports.web}`, trace: "retain-on-failure" },
   webServer: {
     command: `npx --no-install vp -C apps/web dev --host 127.0.0.1 --port ${ports.web} --strictPort`,
     url: baseURL,
